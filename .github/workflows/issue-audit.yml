@@ -1,0 +1,115 @@
+name: Issue-Based Loop Audit
+
+permissions:
+  contents: read
+  issues: write
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  issue-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tools/loop-audit/package-lock.json
+
+      - name: Check if issue requests loop audit
+        id: check_trigger
+        run: |
+          echo "issue_body<<EOF" >> $GITHUB_OUTPUT
+          echo "$ISSUE_BODY"
+          echo "EOF" >> $GITHUB_OUTPUT
+          
+          # Check if issue contains keywords related to loop setup help
+          if echo "$ISSUE_BODY" | grep -qiE "(help.*(set.?up|configure|start|begin|beginner|getting started)|how.*(set.?up|configure|start|begin)|loop.*(audit|readiness|health)|set.?up.*loop|configure.*loop|beginner|getting started)"; then
+            echo "should_audit=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_audit=false" >> $GITHUB_OUTPUT
+          fi
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+
+      - name: Run loop-audit on issue author's repository
+        if: steps.check_trigger.outputs.should_audit == 'true'
+        run: |
+          # Extract repository URL from issue body if present
+          REPO_URL=$(echo "$ISSUE_BODY" | grep -oE 'https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+(\.git)?' | head -1)
+          
+          if [ -n "$REPO_URL" ]; then
+            # Clone the user's repository
+            echo "Auditing repository: $REPO_URL"
+            git clone --depth 1 "$REPO_URL" /tmp/user-repo 2>/dev/null || {
+              echo "Could not clone repository. Please ensure the repository is public and accessible."
+              exit 1
+            }
+            
+            # Run loop-audit on the cloned repository
+            cd /tmp/user-repo
+            node /github/workspace/tools/loop-audit/dist/cli.js . --json > /tmp/user-audit.json 2>/dev/null || {
+              echo "Could not run loop-audit. The repository may not have the required structure."
+              exit 1
+            }
+          else
+            # If no repo URL found, run audit on the loop-engineering repo itself
+            echo "No repository URL found in issue. Running audit on loop-engineering repo."
+            node /github/workspace/tools/loop-audit/dist/cli.js /github/workspace --json > /tmp/user-audit.json
+          fi
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+
+      - name: Comment audit results on issue
+        if: steps.check_trigger.outputs.should_audit == 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            
+            let data;
+            try {
+              data = JSON.parse(fs.readFileSync('/tmp/user-audit.json', 'utf8'));
+            } catch (e) {
+              console.log('Could not read audit JSON. Skipping comment.');
+              return;
+            }
+            
+            const recs = (data.recommendations || []).slice(0, 5);
+            const body = [
+              '## 🤖 Loop Readiness Audit (Auto-generated)',
+              '',
+              'Thank you for your interest in Loop Engineering! I ran a quick readiness audit on your repository.',
+              '',
+              `**Score:** ${data.score}/100 (**${data.level}**)`,
+              '',
+              '### Assessment',
+              data.assessment || '_No assessment available._',
+              '',
+              recs.length ? '### Top Recommendations\n' + recs.map(r => `- ${r}`).join('\n') : '_No recommendations — your setup looks good!_',
+              '',
+              '### Next Steps',
+              '- Read [Getting Started](https://github.com/cobusgreyling/loop-engineering#getting-started)',
+              '- Run `npx @cobusgreyling/loop-init . --pattern daily-triage --tool claude` to scaffold a loop',
+              '- Check out the [pattern picker](https://github.com/cobusgreyling/loop-engineering#pattern-picker) to find the right pattern for your use case',
+              '',
+              '<sub>Posted by `issue-audit.yml` · [loop-audit docs](https://github.com/cobusgreyling/loop-engineering/tree/main/tools/loop-audit)</sub>',
+            ].join('\n');
+            
+            try {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+              console.log('Comment posted successfully!');
+            } catch (e) {
+              console.log('Could not post comment:', e.message);
+            }
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
