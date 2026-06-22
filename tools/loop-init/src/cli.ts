@@ -2,6 +2,7 @@
 import { cp, mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInteractive, printInteractiveHelp } from './interactive.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
@@ -73,17 +74,19 @@ function parseArgs(argv: string[]) {
   let tool: Tool = 'grok';
   let target = '.';
   let dryRun = false;
+  let interactive = false;
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--pattern' || a === '-p') pattern = argv[++i] as Pattern;
     else if (a === '--tool' || a === '-t') tool = argv[++i] as Tool;
     else if (a === '--dry-run') dryRun = true;
-    else if (a === '--help' || a === '-h') return { help: true as const, pattern, tool, target, dryRun };
+    else if (a === '--interactive' || a === '-i') interactive = true;
+    else if (a === '--help' || a === '-h') return { help: true as const, pattern, tool, target, dryRun, interactive };
     else if (!a.startsWith('-')) target = a;
   }
 
-  return { help: false as const, pattern, tool, target, dryRun };
+  return { help: false as const, pattern, tool, target, dryRun, interactive };
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -306,6 +309,8 @@ async function main() {
 
 Usage:
   loop-init [target-dir] --pattern <name> --tool <grok|claude|codex>
+  loop-init --interactive [target-dir]
+  loop-init -i [target-dir]
 
 Patterns:
   daily-triage (default)
@@ -320,17 +325,37 @@ Options:
   -p, --pattern   Pattern to scaffold
   -t, --tool      Tool target (default: grok)
   --dry-run       Print actions without copying
+  -i, --interactive  Interactive guided setup
   -h, --help      This help
 
 Examples:
   npx @cobusgreyling/loop-init . --pattern daily-triage --tool grok
   npx @cobusgreyling/loop-init . -p pr-babysitter -t claude
+  npx @cobusgreyling/loop-init --interactive
+  npx @cobusgreyling/loop-init -i ./my-project
 `);
     process.exit(0);
   }
 
-  const { pattern, tool, target, dryRun } = args;
-  const targetDir = path.resolve(target);
+  // Handle interactive mode
+  if (args.interactive) {
+    const result = await runInteractive({ targetDir: path.resolve(args.target) });
+    
+    if (!result) {
+      // User cancelled or just viewed configuration
+      process.exit(0);
+    }
+    
+    // Run the normal init flow with the selected options
+    const { pattern, tool, targetDir, dryRun } = result;
+    
+    // The rest of the main function continues with these values
+    const target = targetDir;
+    // Fall through to the normal init logic
+  } else {
+    const { pattern, tool, target, dryRun } = args;
+    // Fall through to the normal init logic
+  }
   const baseStarter = PATTERN_STARTERS[pattern];
   const suffix = TOOL_SUFFIX[tool];
   const starterName = pattern === 'daily-triage' ? `minimal-loop${suffix}` : baseStarter;
