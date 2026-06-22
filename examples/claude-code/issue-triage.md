@@ -47,6 +47,8 @@ Human gate remains on: `P0`, `P1`, `security`, `breaking-change`.
 
 ## Pairing with Daily Triage
 
+Issue Triage runs more frequently (2h–1d) and produces a clean queue. Daily Triage (1d) reads `issue-triage-state.md` and merges the top items into `STATE.md` High Priority.
+
 ```bash
 /loop 1d $loop-triage — read STATE.md and issue-triage-state.md. Merge top issue-triage items into High Priority. Report only week one.
 ```
@@ -55,7 +57,14 @@ Human gate remains on: `P0`, `P1`, `security`, `breaking-change`.
 
 For event-driven triage on new issues, see [examples/github-actions/issue-triage.yml](../github-actions/issue-triage.yml).
 
+## Evolution Path
+
+1. **L1 (weeks 1–2):** Propose labels and priority only; human applies manually.
+2. **L2 (week 3+):** Auto-apply allowlisted labels (`area:*`, `needs-repro`) after verifier passes.
+3. **Never unattended:** P0/P1 on auth, payments, security, or public API — human only.
+
 ## References
 
 - [patterns/issue-triage.md](../../patterns/issue-triage.md)
 - [docs/primitives-matrix.md](../../docs/primitives-matrix.md)
+- [stories/daily-triage-report-only.md](../../stories/daily-triage-report-only.md)
